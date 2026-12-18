@@ -1,6 +1,6 @@
 # 串联 LED 灯串驱动说明
 
-当前 `main.py` 使用 **A5（PA5，Timer 2 CH1）** 输出 PWM 控制信号，让串联 LED 灯串参与 WARNING / RED / GREEN 三种灯效。
+当前 `main.py` 使用 **A5（PA5，Timer 2 CH1）** 输出 PWM 控制信号，让串联 LED 灯串参与 RED / YELLOW / GREEN 三种灯效。
 
 **A5 只是 3.3V 控制信号，不能直接接灯串。** 灯串必须经过 NPN 三极管、N 沟道 MOSFET 或继电器模块驱动。
 
@@ -69,6 +69,6 @@ A5 ---- 100Ω~1kΩ ---- G
 
 - 在 A5 上创建 Timer 2 CH1 PWM
 - 在三种模式下输出对应占空比
-- 把串联灯串纳入 WARNING / RED / GREEN 的灯效
+- 把串联灯串纳入 RED / YELLOW / GREEN 的灯效
 
 但在当前测试中，灯串还没有物理接到板子；接之前必须完成上面的驱动电路。

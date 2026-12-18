@@ -57,42 +57,64 @@ series = pwm_timer.channel(1, pyb.Timer.PWM, pin=Pin('A5'))
 
 ## 三种状态的实现
 
-`update_lights(ms, mode)` 根据模式和时间计算四路 PWM 占空比：
+`update_lights(ms, mode)` 根据状态和时间计算四路 PWM 占空比：
 
-| 模式 | 实现 |
+| 状态 | 实现 |
 |---|---|
-| WARNING | 每 200 ms 四路全部亮/灭切换，即快闪 |
 | RED | 四路全部设为 100%，常亮 |
+| YELLOW | 每 200 ms 四路全部亮/灭切换，即快闪 |
 | GREEN | 四路用同一个 sin() 做 2 秒周期的慢呼吸 |
 
-切换模式时 `mode_start = pyb.millis()`，让新模式从相位 0 开始。
+切换状态时 `mode_start = pyb.millis()`，让新模式从相位 0 开始。
+
+## 摄像头颜色判断
+
+初始化时：
+
+```python
+sensor.set_pixformat(sensor.RGB565)
+sensor.set_framesize(sensor.QQVGA)   # 160x120
+sensor.set_hmirror(True)
+sensor.set_vflip(True)
+sensor.skip_frames(time=2000)
+sensor.set_auto_whitebal(False)      # 冻结自动白平衡
+```
+
+每帧处理：
+
+1. 取画面中间 `crop = img.copy([0, 20, 160, 80])`
+2. 计算这块图像的 `get_statistics()` 的 `a_mean()` / `b_mean()`
+3. `chroma = sqrt(a*a + b*b)`
+4. `hue = atan2(b, a) * 180 / pi`
+5. 分类：
+   - `chroma <= 8`：无有效颜色
+   - `-45° <= hue < 70°`：RED
+   - `70° <= hue < 115°`：YELLOW
+   - `115° <= hue <= 180°`：GREEN
+6. 连续 3 帧为同一颜色才切换状态
+7. 没有有效颜色时保持上一次状态
+
+这些阈值是按实际测试的红、黄、绿遮挡物调的；换用不同颜色/材质时需要重新调 `MIN_CHROMA` 和两个色相边界。
 
 ## 按键
 
-- K1 是 PC13，内部下拉，按下为高电平
-- 代码用 30 ms 去抖，检测到按下后切换模式，并等待松开
-- 当前版本 K1 只切换 WARNING / RED / GREEN；拍照保存功能已移除
+当前版本**不使用 K1**，全自动由摄像头颜色切换状态。
 
 ## 摄像头预览
 
-- OV7725 在板上倒装，因此使用：
-
-  ```python
-  sensor.set_hmirror(True)
-  sensor.set_vflip(True)
-  ```
-
+- OV7725 在板上倒装，因此使用 `set_hmirror(True)` + `set_vflip(True)`
 - 预览分辨率：QQVGA 160×120
 - 每次取 `img.copy([0, 20, 160, 80])`，显示中间 160×80 到 LCD
-- 屏幕左上角叠加当前状态名（`M1 WARNING` / `M2 RED` / `M3 GREEN`）
+- 屏幕左上角叠加当前状态名（`M1 RED` / `M2 YELLOW` / `M3 GREEN`）
 
 ## 当前版本不包含
 
-- 拍照保存（早期版本实现过 `IMG_xxxx.jpg` 保存，当前 main.py 已移除）
+- 拍照保存
 - 风扇控制
 
 ## 已知限制
 
+- 颜色判断基于画面平均值，遮挡物需要尽量盖住镜头并占满画面；颜色太浅或环境光太强时可能判不准
 - 灯效更新在摄像头预览主循环里，刷新率受摄像头/TFT 刷新速度影响，呼吸和快闪的时序不是严格的定时器中断更新
 - 当前代码使用 `machine.Pin('A1')` 这类实际端口名，依赖板子的 WeAct 固件；换到官方 OpenMV 固件或其他板子时，引脚名、Timer 通道和 `pyb` API 可能需要修改
 - 屏幕驱动 `st7735.py` 来自 WeAct，按 GPL-3.0 随项目分发

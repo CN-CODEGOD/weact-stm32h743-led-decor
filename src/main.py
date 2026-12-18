@@ -1,35 +1,41 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 WeAct LED Decor contributors
 
-# WeAct Studio STM32H743: WARNING / RED / GREEN light set
+# WeAct Studio STM32H743: automatic traffic-light states by camera color
 #
-# 3 independent red LEDs + 1 series red LED string (all red).
-# The states are distinguished by light patterns:
-#   WARNING = all lights fast flash
-#   RED     = all lights steady on
-#   GREEN   = all lights slow breathing
+# The camera looks at the centre of the image. An object placed in front of
+# the lens (red / yellow / green) selects the state:
+#   RED    -> all lights steady on
+#   YELLOW -> all lights fast flash (200 ms on / 200 ms off)
+#   GREEN  -> all lights slow breathing (2 s period)
 #
 # Outputs (Timer 2 hardware PWM):
 #   LED1   = A1 (PA1), Timer 2 CH2
 #   LED2   = A2 (PA2), Timer 2 CH3
 #   LED3   = A3 (PA3), Timer 2 CH4
-#   SERIES = A5 (PA5), Timer 2 CH1
+#   SERIES = A5 (PA5), Timer 2 CH1 (control signal only)
 #
-# IMPORTANT: A5 is only a 3.3 V control signal for the series LED.
-# The series LED must be driven through an NPN transistor / N-MOSFET
-# (and its own power supply, with GND common to the board). Never connect
-# the series LED string directly to A5 or any GPIO.
+# The series LED must be driven through an NPN/MOSFET or relay module.
+# Never connect the series LED string directly to A5 or any GPIO.
 #
-# K1 (PC13, active high) cycles WARNING -> RED -> GREEN.
-# The LCD still shows the camera preview; photo saving is disabled.
+# K1 is not used; the state is fully automatic.
 
-import sensor, time, math
+import sensor, math
 from machine import Pin, SPI
 from st7735 import TFT
 import pyb
 
-MODE_NAMES = ('WARNING', 'RED', 'GREEN')
+MODE_NAMES = ('RED', 'YELLOW', 'GREEN')
 mode = 0
+
+# For tuning: print colour statistics once every 30 frames.
+DEBUG_COLOR = False
+
+# Color classification (LAB a/b of the camera frame)
+MIN_CHROMA = 8
+RED_HUE_MIN = -45.0
+RED_HUE_MAX = 70.0
+YELLOW_HUE_MAX = 115.0
 
 # --- LCD (SPI4: SCK=PE12, MOSI=PE14, DC=PE13, CS=PE11, RST=PE15) ---
 spi = SPI(-1, baudrate=20000000, polarity=0, phase=0,
@@ -45,7 +51,7 @@ tft.rotation(3)
 tft.fill(tft.BLACK)
 bl.value(0)               # backlight ON (active low)
 
-# --- camera preview (photo saving disabled) ---
+# --- camera ---
 sensor.reset()
 sensor.set_pixformat(sensor.RGB565)
 sensor.set_framesize(sensor.QQVGA)   # 160x120
@@ -53,6 +59,8 @@ sensor.set_framesize(sensor.QQVGA)   # 160x120
 sensor.set_hmirror(True)
 sensor.set_vflip(True)
 sensor.skip_frames(time=2000)
+# freeze auto white balance so the colour hue stays stable
+sensor.set_auto_whitebal(False)
 
 # --- light outputs (Timer 2 hardware PWM) ---
 pwm_timer = pyb.Timer(2, freq=1000)
@@ -65,8 +73,6 @@ led2.pulse_width_percent(0)
 led3.pulse_width_percent(0)
 series.pulse_width_percent(0)
 
-button = Pin('C13', Pin.IN, Pin.PULL_DOWN)  # K1 user key, high when pressed
-
 
 def set_lights(d1, d2, d3, ds):
     led1.pulse_width_percent(d1)
@@ -77,38 +83,74 @@ def set_lights(d1, d2, d3, ds):
 
 def update_lights(ms, m):
     if m == 0:
-        # WARNING: all four fast flash (200 ms on / 200 ms off)
+        # RED: steady
+        set_lights(100, 100, 100, 100)
+    elif m == 1:
+        # YELLOW: fast flash
         d = 100 if (ms // 200) % 2 == 0 else 0
         set_lights(d, d, d, d)
-    elif m == 1:
-        # RED: all four steady on
-        set_lights(100, 100, 100, 100)
     else:
-        # GREEN: all four slow breathing (2 second period)
+        # GREEN: slow breathing
         a = ms * 2.0 * math.pi / 2000.0
         d = int(50 + 50 * math.sin(a))
         set_lights(d, d, d, d)
 
 
+def classify(a, b):
+    chroma = math.sqrt(a * a + b * b)
+    if chroma < MIN_CHROMA:
+        return -1
+    hue = math.atan2(b, a) * 180.0 / math.pi
+    if RED_HUE_MIN <= hue < RED_HUE_MAX:
+        return 0
+    if RED_HUE_MAX <= hue < YELLOW_HUE_MAX:
+        return 1
+    if YELLOW_HUE_MAX <= hue <= 180.0:
+        return 2
+    return -1
+
+
 mode_start = pyb.millis()
-print('app started: WARNING / RED / GREEN, K1 = next state')
+pending = -1
+pending_count = 0
+frame = 0
+print('app started: automatic camera traffic light')
 
 while True:
+    img = sensor.snapshot()
+    # centre 160x80 used for both the color decision and the LCD preview
+    crop = img.copy([0, 20, 160, 80])
+    st = crop.get_statistics()
+    a = st.a_mean()
+    b = st.b_mean()
+    chroma = math.sqrt(a * a + b * b)
+    hue = math.atan2(b, a) * 180.0 / math.pi if chroma > 0 else 0.0
+    detected = classify(a, b)
+
+    if detected < 0:
+        pending = -1
+        pending_count = 0
+    else:
+        if detected == pending:
+            pending_count += 1
+        else:
+            pending = detected
+            pending_count = 1
+        if pending_count >= 3 and pending != mode:
+            mode = pending
+            mode_start = pyb.millis()
+            if DEBUG_COLOR:
+                print('state', mode + 1, MODE_NAMES[mode],
+                      'a', int(a), 'b', int(b), 'hue', int(hue))
+
     update_lights(pyb.millis() - mode_start, mode)
 
-    img = sensor.snapshot()
-    # show the middle 160x80 of the QQVGA image
-    crop = img.copy([0, 20, 160, 80])
     crop.draw_rectangle(0, 0, 112, 12, fill=True, color=(0, 0, 0))
     crop.draw_string(2, 1, 'M%d %s' % (mode + 1, MODE_NAMES[mode]),
                      color=(255, 255, 255))
     tft.image(0, 0, 159, 79, crop)
 
-    if button.value() == 1:
-        time.sleep(30)         # debounce
-        if button.value() == 1:
-            mode = (mode + 1) % len(MODE_NAMES)
-            mode_start = pyb.millis()
-            print('mode', mode + 1, MODE_NAMES[mode])
-            while button.value() == 1:
-                time.sleep(20)
+    frame += 1
+    if DEBUG_COLOR and frame % 30 == 0:
+        print('a=%d b=%d hue=%d chroma=%d mode=%d' %
+              (int(a), int(b), int(hue), int(chroma), mode))

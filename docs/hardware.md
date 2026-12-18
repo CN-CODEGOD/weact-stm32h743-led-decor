@@ -60,7 +60,7 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 | LED2 | A2（PA2） | Timer 2 CH3 PWM |
 | LED3 | A3（PA3） | Timer 2 CH4 PWM |
 | 串联 LED 灯串控制 | A5（PA5） | Timer 2 CH1 PWM；仅 3.3V 控制信号，需要三极管/MOSFET |
-| 用户按键 K1 | PC13 | 内部下拉，按下为高电平 |
+| 用户按键 K1 | PC13 | 内部下拉，按下为高电平；当前版本不使用 |
 | 屏幕 SCK | PE12 | SPI4 |
 | 屏幕 MOSI | PE14 | SPI4 |
 | 屏幕 DC | PE13 | 数据/命令 |
@@ -76,6 +76,7 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 - 摄像头：OV7725，摄像头模组在板上倒装；代码里通过 `sensor.set_hmirror(True)` 和 `sensor.set_vflip(True)` 做 180° 翻转
 - 预览帧：QQVGA 160×120，取中间 160×80 显示
 - 当前版本不拍照保存，只显示实时预览
+- 当前版本用摄像头画面中间区域的颜色自动判断 RED / YELLOW / GREEN 状态
 
 ## 电源与 GND
 
