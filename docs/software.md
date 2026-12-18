@@ -38,34 +38,32 @@ tft.rotation(3)
 - `rotation(3)` 后为横屏 160×80
 - 背光 PE10 为**低电平点亮**（`bl.value(0)`）
 
-## LED PWM
+## 灯的 PWM
 
-三颗 LED 使用 STM32 的硬件 PWM，而不是软件循环：
+四颗/四路灯全部使用 STM32 的硬件 PWM，并且都在 Timer 2 上：
 
 ```python
 pwm_timer = pyb.Timer(2, freq=1000)
-led1 = pwm_timer.channel(2, pyb.Timer.PWM, pin=Pin('A1'))
-led2 = pwm_timer.channel(3, pyb.Timer.PWM, pin=Pin('A2'))
-led3 = pwm_timer.channel(4, pyb.Timer.PWM, pin=Pin('A3'))
+led1   = pwm_timer.channel(2, pyb.Timer.PWM, pin=Pin('A1'))
+led2   = pwm_timer.channel(3, pyb.Timer.PWM, pin=Pin('A2'))
+led3   = pwm_timer.channel(4, pyb.Timer.PWM, pin=Pin('A3'))
+series = pwm_timer.channel(1, pyb.Timer.PWM, pin=Pin('A5'))
 ```
 
-- Timer 2 频率 1 kHz，人眼看不到闪烁
-- 三路 `pulse_width_percent()` 设置 0~100 的亮度
-- 三颗 LED 分别对应 PA1 / PA2 / PA3
+- Timer 2 频率 1 kHz
+- 三颗独立 LED 分别对应 A1 / A2 / A3
+- 串联 LED 灯串控制信号在 A5（PA5，Timer 2 CH1）
+- A5 只输出 3.3V PWM 控制信号，必须外接三极管/MOSFET 驱动灯串
 
-## 灯效实现
+## 三种状态的实现
 
-`update_leds(ms, mode)` 根据模式和时间计算三路 PWM 占空比：
+`update_lights(ms, mode)` 根据模式和时间计算四路 PWM 占空比：
 
 | 模式 | 实现 |
 |---|---|
-| CHASE | 每 200 ms 只点亮一颗，循环 LED1→LED2→LED3 |
-| BREATHE | sin() 生成 2 秒周期的同步亮度变化 |
-| ALT | 每 250 ms 在 LED1+LED3 和 LED2 之间切换 |
-| WAVE | 三路相差 120° 的 sin() 旋转亮度波，周期 1.5 s |
-| STROBE | 每 250 ms 全部亮/灭 |
-| BEACON | 亮 800 ms、灭 800 ms |
-| OFF | 三路占空比设为 0 |
+| WARNING | 每 200 ms 四路全部亮/灭切换，即快闪 |
+| RED | 四路全部设为 100%，常亮 |
+| GREEN | 四路用同一个 sin() 做 2 秒周期的慢呼吸 |
 
 切换模式时 `mode_start = pyb.millis()`，让新模式从相位 0 开始。
 
@@ -73,7 +71,7 @@ led3 = pwm_timer.channel(4, pyb.Timer.PWM, pin=Pin('A3'))
 
 - K1 是 PC13，内部下拉，按下为高电平
 - 代码用 30 ms 去抖，检测到按下后切换模式，并等待松开
-- 当前版本 K1 只切换灯效；早期版本的拍照保存功能已移除
+- 当前版本 K1 只切换 WARNING / RED / GREEN；拍照保存功能已移除
 
 ## 摄像头预览
 
@@ -86,18 +84,16 @@ led3 = pwm_timer.channel(4, pyb.Timer.PWM, pin=Pin('A3'))
 
 - 预览分辨率：QQVGA 160×120
 - 每次取 `img.copy([0, 20, 160, 80])`，显示中间 160×80 到 LCD
-- 屏幕左上角叠加当前模式名（`M1 CHASE` 等）
+- 屏幕左上角叠加当前状态名（`M1 WARNING` / `M2 RED` / `M3 GREEN`）
 
 ## 当前版本不包含
 
 - 拍照保存（早期版本实现过 `IMG_xxxx.jpg` 保存，当前 main.py 已移除）
 - 风扇控制
-- 串联 LED 灯串控制
-
-风扇/串联灯的驱动安全说明见 [fan_and_series_led.md](fan_and_series_led.md)。
 
 ## 已知限制
 
-- 灯效更新在摄像头预览主循环里，刷新率受摄像头/TFT 刷新速度影响，呼吸和波浪的亮度过渡不是严格的定时器中断更新
+- 灯效更新在摄像头预览主循环里，刷新率受摄像头/TFT 刷新速度影响，呼吸和快闪的时序不是严格的定时器中断更新
 - 当前代码使用 `machine.Pin('A1')` 这类实际端口名，依赖板子的 WeAct 固件；换到官方 OpenMV 固件或其他板子时，引脚名、Timer 通道和 `pyb` API 可能需要修改
 - 屏幕驱动 `st7735.py` 来自 WeAct，按 GPL-3.0 随项目分发
+- 串联 LED 的控制逻辑已实现，但在当前测试中尚未接上负载；需要先接好三极管/MOSFET 驱动并确认灯串额定电压

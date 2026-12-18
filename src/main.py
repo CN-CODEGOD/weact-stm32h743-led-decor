@@ -1,24 +1,34 @@
-# SPDX-License-Identifier: GPL-3.0-only
+﻿# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 WeAct LED Decor contributors
+
+# WeAct Studio STM32H743: WARNING / RED / GREEN light set
 #
-# WeAct Studio STM32H743: LED decoration with K1 mode switch + camera preview
+# 3 independent red LEDs + 1 series red LED string (all red).
+# The states are distinguished by light patterns:
+#   WARNING = all lights fast flash
+#   RED     = all lights steady on
+#   GREEN   = all lights slow breathing
 #
-# 3 independent LEDs (hardware PWM, Timer 2):
-#   LED1 = A1 (PA1) -> 220..1k resistor -> LED+ ; LED- -> GND
-#   LED2 = A2 (PA2) -> 220..1k resistor -> LED+ ; LED- -> GND
-#   LED3 = A3 (PA3) -> 220..1k resistor -> LED+ ; LED- -> GND
-# All three LED negatives can share ONE GND pin.
+# Outputs (Timer 2 hardware PWM):
+#   LED1   = A1 (PA1), Timer 2 CH2
+#   LED2   = A2 (PA2), Timer 2 CH3
+#   LED3   = A3 (PA3), Timer 2 CH4
+#   SERIES = A5 (PA5), Timer 2 CH1
 #
-# K1 (PC13, active high) switches the LED show mode.
-# The camera photo-save function is disabled; the LCD still shows the
-# camera preview (the current mode is shown at the top of the screen).
+# IMPORTANT: A5 is only a 3.3 V control signal for the series LED.
+# The series LED must be driven through an NPN transistor / N-MOSFET
+# (and its own power supply, with GND common to the board). Never connect
+# the series LED string directly to A5 or any GPIO.
+#
+# K1 (PC13, active high) cycles WARNING -> RED -> GREEN.
+# The LCD still shows the camera preview; photo saving is disabled.
 
 import sensor, time, math
 from machine import Pin, SPI
 from st7735 import TFT
 import pyb
 
-MODE_NAMES = ('CHASE', 'BREATHE', 'ALT', 'WAVE', 'STROBE', 'BEACON', 'OFF')
+MODE_NAMES = ('WARNING', 'RED', 'GREEN')
 mode = 0
 
 # --- LCD (SPI4: SCK=PE12, MOSI=PE14, DC=PE13, CS=PE11, RST=PE15) ---
@@ -35,7 +45,7 @@ tft.rotation(3)
 tft.fill(tft.BLACK)
 bl.value(0)               # backlight ON (active low)
 
-# --- camera preview (photo saving is disabled) ---
+# --- camera preview (photo saving disabled) ---
 sensor.reset()
 sensor.set_pixformat(sensor.RGB565)
 sensor.set_framesize(sensor.QQVGA)   # 160x120
@@ -44,70 +54,47 @@ sensor.set_hmirror(True)
 sensor.set_vflip(True)
 sensor.skip_frames(time=2000)
 
-# --- LED decoration outputs (Timer 2 PWM) ---
+# --- light outputs (Timer 2 hardware PWM) ---
 pwm_timer = pyb.Timer(2, freq=1000)
 led1 = pwm_timer.channel(2, pyb.Timer.PWM, pin=Pin('A1'))
 led2 = pwm_timer.channel(3, pyb.Timer.PWM, pin=Pin('A2'))
 led3 = pwm_timer.channel(4, pyb.Timer.PWM, pin=Pin('A3'))
+series = pwm_timer.channel(1, pyb.Timer.PWM, pin=Pin('A5'))
 led1.pulse_width_percent(0)
 led2.pulse_width_percent(0)
 led3.pulse_width_percent(0)
+series.pulse_width_percent(0)
 
 button = Pin('C13', Pin.IN, Pin.PULL_DOWN)  # K1 user key, high when pressed
 
 
-def set_leds(d1, d2, d3):
+def set_lights(d1, d2, d3, ds):
     led1.pulse_width_percent(d1)
     led2.pulse_width_percent(d2)
     led3.pulse_width_percent(d3)
+    series.pulse_width_percent(ds)
 
 
-def update_leds(ms, m):
+def update_lights(ms, m):
     if m == 0:
-        # one LED at a time: LED1 -> LED2 -> LED3
-        step = (ms // 200) % 3
-        set_leds(100 if step == 0 else 0,
-                 100 if step == 1 else 0,
-                 100 if step == 2 else 0)
+        # WARNING: all four fast flash (200 ms on / 200 ms off)
+        d = 100 if (ms // 200) % 2 == 0 else 0
+        set_lights(d, d, d, d)
     elif m == 1:
-        # all three breathe together, 2 second period
+        # RED: all four steady on
+        set_lights(100, 100, 100, 100)
+    else:
+        # GREEN: all four slow breathing (2 second period)
         a = ms * 2.0 * math.pi / 2000.0
         d = int(50 + 50 * math.sin(a))
-        set_leds(d, d, d)
-    elif m == 2:
-        # LED1 + LED3 on, then LED2 on (250 ms steps)
-        if (ms // 250) % 2 == 0:
-            set_leds(100, 0, 100)
-        else:
-            set_leds(0, 100, 0)
-    elif m == 3:
-        # rotating brightness wave (three phases, 1.5 second period)
-        a = ms * 2.0 * math.pi / 1500.0
-        set_leds(int(50 + 50 * math.sin(a)),
-                 int(50 + 50 * math.sin(a + 2.094395)),
-                 int(50 + 50 * math.sin(a + 4.188790)))
-    elif m == 4:
-        # all three strobe together (250 ms steps)
-        if (ms // 250) % 2 == 0:
-            set_leds(100, 100, 100)
-        else:
-            set_leds(0, 0, 0)
-    elif m == 5:
-        # beacon: on 800 ms, off 800 ms
-        if (ms // 800) % 2 == 0:
-            set_leds(100, 100, 100)
-        else:
-            set_leds(0, 0, 0)
-    else:
-        # all off
-        set_leds(0, 0, 0)
+        set_lights(d, d, d, d)
 
 
 mode_start = pyb.millis()
-print('app started: LED modes, K1 = next mode')
+print('app started: WARNING / RED / GREEN, K1 = next state')
 
 while True:
-    update_leds(pyb.millis() - mode_start, mode)
+    update_lights(pyb.millis() - mode_start, mode)
 
     img = sensor.snapshot()
     # show the middle 160x80 of the QQVGA image

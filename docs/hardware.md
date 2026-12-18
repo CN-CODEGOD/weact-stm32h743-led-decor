@@ -50,7 +50,7 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 | P16 | PA3 |
 | LED_BLUE | PE3 |
 
-> 本项目按板子排针丝印（A1、A2、A3……）接线，所以外接 LED 直接用 A1 / A2 / A3；程序里使用 `machine.Pin('A1')` 等实际端口名。
+> 本项目按板子排针丝印（A1、A2、A3、A5……）接线，所以程序里使用 `machine.Pin('A1')` 等实际端口名。
 
 ## 本项目使用的引脚
 
@@ -59,6 +59,7 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 | LED1 | A1（PA1） | Timer 2 CH2 PWM |
 | LED2 | A2（PA2） | Timer 2 CH3 PWM |
 | LED3 | A3（PA3） | Timer 2 CH4 PWM |
+| 串联 LED 灯串控制 | A5（PA5） | Timer 2 CH1 PWM；仅 3.3V 控制信号，需要三极管/MOSFET |
 | 用户按键 K1 | PC13 | 内部下拉，按下为高电平 |
 | 屏幕 SCK | PE12 | SPI4 |
 | 屏幕 MOSI | PE14 | SPI4 |
@@ -78,10 +79,11 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 
 ## 电源与 GND
 
-- LED 正极经 220Ω~1kΩ 电阻接到 A1/A2/A3；负极接 GND
+- 三颗独立 LED 正极经 220Ω~1kΩ 电阻接到 A1/A2/A3；负极接 GND
 - 三颗 LED 的负极可以共用一个 GND：用面包板地线排或把三根负极并在一起，再接一根到板子 GND
-- 板子提供 3V、5V、GND 排针；本项目 LED 使用 3.3V GPIO 高电平驱动
-- 风扇、串联 LED 灯串等负载不能直接接 GPIO；需要三极管/MOSFET/继电器，详见 [fan_and_series_led.md](fan_and_series_led.md)
+- 串联 LED 灯串正极接它自己的额定电压电源；负极由三极管/MOSFET 开关到 GND；灯串电源地与板子 GND 共地
+- 板子提供 3V、5V、GND 排针；A5 只输出 3.3V 控制信号
+- A5 不能直接接灯串或风扇；必须经过三极管/MOSFET/继电器，详见 [series_led_driver.md](series_led_driver.md)
 
 ## 参考
 
