@@ -67,7 +67,7 @@ series = pwm_timer.channel(1, pyb.Timer.PWM, pin=Pin('A5'))
 
 切换状态时 `mode_start = pyb.millis()`，让新模式从相位 0 开始。
 
-## 摄像头颜色判断
+## 摄像头遮挡判断
 
 初始化时：
 
@@ -77,29 +77,31 @@ sensor.set_framesize(sensor.QQVGA)   # 160x120
 sensor.set_hmirror(True)
 sensor.set_vflip(True)
 sensor.skip_frames(time=2000)
-sensor.set_auto_whitebal(False)      # 冻结自动白平衡
+sensor.set_auto_whitebal(False)
+exposure_us = sensor.get_exposure_us()
+gain_db = sensor.get_gain_db()
+sensor.set_auto_exposure(False, exposure_us=exposure_us)
+sensor.set_auto_gain(False, gain_db=gain_db)
 ```
 
 每帧处理：
 
 1. 取画面中间 `crop = img.copy([0, 20, 160, 80])`
 2. 用 `get_statistics(thresholds=[(0, 100, -128, 15, -128, 127)])` 过滤红色像素：`A > 15` 的红色区域不参与统计
-3. 对过滤后的像素计算 `a_mean()` / `b_mean()`
-4. `chroma = sqrt(a*a + b*b)`
-5. `hue = atan2(b, a) * 180 / pi`
-6. 分类：
-   - `chroma <= 8`：无有效颜色
-   - `70° <= hue < 115°`：YELLOW
-   - `115° <= hue <= 180°`：GREEN
-   - 其他颜色（包括被过滤的红色）不触发状态
-7. 连续 3 帧为同一颜色才切换状态
-8. 连续 3 帧没有有效黄/绿色时，默认切回 RED
+3. 读取剩余像素的 `l_mean()` 作为当前亮度
+4. 开机时先取 10 帧亮度平均，作为基线 `base_l`
+5. 阈值：
+   - 遮挡：`base_l * 0.35`（最低 2）
+   - 松开：`base_l * 0.65`（最低 4）
+6. 连续 2 帧低于遮挡阈值 → 认为镜头被遮挡，状态切到下一个
+7. 连续 2 帧高于松开阈值 → 认为镜头已经松开，等待下一次遮挡
+8. 遮挡期间不会重复切状态
 
-这些阈值是按实际测试的黄色、绿色遮挡物调的；换用不同颜色/材质时需要重新调 `MIN_CHROMA` 和色相边界。红色被故意排除，因为红色 LED 会干扰摄像头。
+开机时摄像头必须不被遮挡，否则基线会测成“黑”的。房间亮度变化较大时，重新上电重新测基线。
 
 ## 按键
 
-当前版本**不使用 K1**，全自动由摄像头颜色切换状态。
+当前版本**不使用 K1**，全自动由摄像头遮挡切换状态。
 
 ## 摄像头预览
 
@@ -115,7 +117,7 @@ sensor.set_auto_whitebal(False)      # 冻结自动白平衡
 
 ## 已知限制
 
-- 颜色判断基于画面平均值，遮挡物需要尽量盖住镜头并占满画面；颜色太浅或环境光太强时可能判不准
+- 遮挡判断依赖开机时的场景基线；开机时被挡住、房间亮度变化很大或背景本身很暗时可能判断不稳定
 - 灯效更新在摄像头预览主循环里，刷新率受摄像头/TFT 刷新速度影响，呼吸和快闪的时序不是严格的定时器中断更新
 - 当前代码使用 `machine.Pin('A1')` 这类实际端口名，依赖板子的 WeAct 固件；换到官方 OpenMV 固件或其他板子时，引脚名、Timer 通道和 `pyb` API 可能需要修改
 - 屏幕驱动 `st7735.py` 来自 WeAct，按 GPL-3.0 随项目分发

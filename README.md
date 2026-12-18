@@ -1,39 +1,42 @@
-# WeAct STM32H743 Camera-Color Traffic Light (red filtered)
+# WeAct STM32H743 Camera-Occlusion Traffic Light
 
-> **English summary:** Firmware for a WeAct Studio STM32H743 (MiniSTM32H7xx) OpenMV board. Three independent red LEDs and one red series LED string are driven by Timer 2 hardware PWM. Because the red LEDs themselves interfere with the camera, red pixels are filtered out. Only yellow / green occluders select YELLOW (fast flash) / GREEN (slow breathing); RED (steady) is the fallback when no yellow/green is detected. No button is used. The LCD shows the OV7725 camera preview and the current state. GPL-3.0.
+> **English summary:** Firmware for a WeAct Studio STM32H743 (MiniSTM32H7xx) OpenMV board. Three independent red LEDs and one red series LED string are driven by Timer 2 hardware PWM. Color detection has been removed. The camera only detects whether its lens is covered; each cover/release gesture advances the state RED → YELLOW → GREEN → RED. RED is steady, YELLOW is fast flash, GREEN is slow breathing. The brightness measurement excludes red pixels so the red LEDs do not interfere. The LCD shows the OV7725 preview and current state. GPL-3.0.
 
-这是一个运行在 **WeAct Studio STM32H743 OpenMV 开发板** 上的自动灯饰项目。三颗独立红色 LED 加一条串联红色 LED 灯串，全部是红光；摄像头会**过滤红色像素**，只用黄色/绿色遮挡物来判断，红色 LED 自身的红光不会干扰判断。
+这是一个运行在 **WeAct Studio STM32H743 OpenMV 开发板** 上的自动灯饰项目。三颗独立红色 LED 加一条串联红色 LED 灯串，全部是红光；颜色识别已经去掉，只根据摄像头被遮挡的情况切换状态。
 
-## 状态
+## 状态和切换
 
-| 判定条件 | 状态 | 灯效 |
-|---|---|---|
-| 没有有效黄/绿（红色像素被过滤） | RED | 四路灯全部常亮 |
-| 黄色遮挡物 | YELLOW | 四路灯全部快闪（亮 200 ms / 灭 200 ms） |
-| 绿色遮挡物 | GREEN | 四路灯全部慢呼吸（2 秒周期） |
+每完成一次“盖住 → 松开”，状态切换一次：
+
+`RED → YELLOW → GREEN → RED`
+
+| 状态 | 灯效 |
+|---|---|
+| RED | 四路灯全部常亮 |
+| YELLOW | 四路灯全部快闪（亮 200 ms / 灭 200 ms） |
+| GREEN | 四路灯全部慢呼吸（2 秒周期） |
 
 - 全自动，K1 不使用
 - 屏幕左上角显示当前状态（`M1 RED` / `M2 YELLOW` / `M3 GREEN`）
 - 屏幕仍然显示摄像头实时预览
 - 拍照保存功能不在当前版本中
 
-## 摄像头颜色判断
+## 遮挡判断
 
-程序读取画面中间的 160×80 区域：
+- 开机时摄像头必须**不被遮挡**，程序先测出当前场景的基线亮度
+- 判断区域：画面中间 160×80
+- 只统计非红色像素（LAB `A <= 15`），减少红色 LED 的干扰
+- 冻结自动白平衡、自动曝光和自动增益，避免盖住镜头后摄像头自动把画面调亮
+- 亮度低于基线约 35% 连续 2 帧 → 认为被遮挡，切换状态
+- 亮度高于基线约 65% 连续 2 帧 → 认为已经松开，等待下一次遮挡
+- 状态切换在“检测到遮挡”时发生，遮挡期间不会重复切换
 
-1. 先用 LAB 阈值 `(0, 100, -128, 15, -128, 127)` 过滤红色像素（`A > 15` 的红色区域不参与统计）
-2. 对剩余像素计算 LAB `a/b` 均值，得到色相 `hue` 和色度 `chroma`
-3. `chroma > 8` 才算有效颜色
-4. 黄色：`hue` 70° ~ 115°
-5. 绿色：`hue` 115° ~ 180°
-6. 连续 3 帧识别为同一颜色才切换；连续 3 帧没有有效黄/绿时默认 RED
-7. 关闭自动白平衡，避免摄像头把颜色自动纠正掉
+实测数据（当前房间/遮挡物）：
 
-实测遮挡物数据（过滤红色后）：
-
-- 黄色：`a≈-2~-7, b≈8~20, hue≈90~109`
-- 绿色：`a≈-19~-22, b≈13~19, hue≈135~143`
-- 红色遮挡物和红色 LED 会被过滤，不作为判断依据
+- 基线亮度：55
+- 盖住镜头：`2~15`
+- 松开后：`53~55`
+- 状态切换顺序实测为 `RED → YELLOW → GREEN → RED`
 
 ## 硬件
 
@@ -104,7 +107,7 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 - 屏幕背光 PE10：**低电平点亮**
 - 摄像头 OV7725 在板上倒装，代码使用 `set_hmirror(True)` + `set_vflip(True)` 做 180° 翻转
 - 摄像头预览：QQVGA 160×120，取中间 160×80 显示到屏幕
-- 摄像头自动白平衡在初始化后关闭，以便稳定判断颜色
+- 自动白平衡、自动曝光和自动增益在初始化后冻结，用于稳定遮挡判断
 
 更详细说明见 [docs/software.md](docs/software.md)。
 
@@ -112,8 +115,8 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 
 1. 确认板子运行 WeAct 的 OpenMV 固件（版本见上）。
 2. 把 `src/main.py` 和 `src/st7735.py` 复制到开发板 U 盘根目录。
-3. 复位或重新上电。
-4. 用黄色、绿色遮挡物分别盖住摄像头，灯效应在 YELLOW / GREEN 之间切换；移开后默认回到 RED。
+3. 复位或重新上电，**开机时不要挡住摄像头**。
+4. 每盖住镜头一次再松开，状态就切到下一档：`RED → YELLOW → GREEN → RED`。
 
 也可以用 OpenMV IDE 打开 `src/main.py` 运行，但屏幕驱动和引脚是按 WeAct 板子的固件环境写的，不是通用 OpenMV 官方库。
 
@@ -122,11 +125,11 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 ```text
 .
 ├── src/
-│   ├── main.py        # 过滤红色，黄/绿判断，默认红灯
+│   ├── main.py        # 摄像头遮挡切换 RED / YELLOW / GREEN
 │   └── st7735.py      # WeAct/OpenMV ST7735 驱动（GPL-3.0，见 THIRD_PARTY.md）
 ├── docs/
 │   ├── hardware.md    # 板卡信息、引脚、电源
-│   ├── software.md    # 固件、屏幕驱动、PWM、颜色判断实现
+│   ├── software.md    # 固件、屏幕驱动、PWM、遮挡检测实现
 │   └── series_led_driver.md  # 串联 LED 的驱动和供电安全说明
 ├── LICENSE            # GPL-3.0
 ├── THIRD_PARTY.md     # 第三方代码来源和许可
@@ -135,8 +138,9 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 
 ## 已知限制
 
-- 颜色判断使用过滤红色后的画面平均值，遮挡物需要尽量盖住镜头并占满画面；颜色太浅或环境光太强时可能判不准。
-- 红色遮挡物不会触发任何状态，红灯是“没有黄/绿”时的默认状态。
+- 遮挡判断基于“当前场景亮度”和“盖住后亮度”的对比，开机时必须让摄像头看到正常场景；房间亮度变化大时需要重新上电获取新基线。
+- 背景如果本身很暗，盖住/松开的亮度差别会变小，可能导致判断不稳定。
+- 红色像素被排除，结果主要看非红色区域的亮度。
 - 灯效由摄像头预览主循环更新，刷新率受摄像头/TFT 刷新速度影响；呼吸/快闪的时序不是严格的定时器中断更新。
 - 串联 LED 的控制逻辑已经写好，但在当前测试中尚未接到板子；需要先完成三极管/MOSFET 驱动和供电。
 - 风扇未包含在当前版本中。

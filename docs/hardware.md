@@ -76,7 +76,7 @@ MicroPython v1.12-omv OpenMV 89c4ea8-dirty 2020-06-06; WeActStudio-STM32H7xx
 - 摄像头：OV7725，摄像头模组在板上倒装；代码里通过 `sensor.set_hmirror(True)` 和 `sensor.set_vflip(True)` 做 180° 翻转
 - 预览帧：QQVGA 160×120，取中间 160×80 显示
 - 当前版本不拍照保存，只显示实时预览
-- 当前版本过滤画面中的红色像素，用黄色/绿色遮挡物自动判断 YELLOW / GREEN；没有黄/绿时默认 RED
+- 当前版本只判断摄像头有没有被遮挡；每盖住一次切换 RED / YELLOW / GREEN 到下一档；红色像素不参与亮度判断
 
 ## 电源与 GND
 

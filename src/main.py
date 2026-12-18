@@ -1,13 +1,20 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 WeAct LED Decor contributors
 
-# WeAct Studio STM32H743: automatic traffic-light states by camera color
+# WeAct Studio STM32H743: traffic-light states controlled by camera occlusion
 #
-# Red pixels are filtered out because the red LEDs themselves interfere with
-# the camera colour reading. Only yellow / green occluders are used:
-#   RED    -> fallback when no yellow/green is detected (all steady on)
-#   YELLOW -> yellow occluder (all fast flash, 200 ms on / 200 ms off)
-#   GREEN  -> green occluder (all slow breathing, 2 s period)
+# Color detection is not used. The camera only detects whether its view is
+# blocked. Each time the lens is covered (one occlusion event), the state
+# advances:
+#   RED -> YELLOW -> GREEN -> RED
+#
+#   RED    -> all lights steady on
+#   YELLOW -> all lights fast flash (200 ms on / 200 ms off)
+#   GREEN  -> all lights slow breathing (2 s period)
+#
+# Red pixels are excluded from the brightness measurement so the red LEDs
+# themselves do not interfere. The lens must be uncovered at startup for the
+# baseline brightness measurement.
 #
 # Outputs (Timer 2 hardware PWM):
 #   LED1   = A1 (PA1), Timer 2 CH2
@@ -28,13 +35,10 @@ import pyb
 MODE_NAMES = ('RED', 'YELLOW', 'GREEN')
 mode = 0
 
-# For tuning: print colour statistics once every 30 frames.
-DEBUG_COLOR = False
+# For tuning: print brightness / occlusion information.
+DEBUG_OCC = False
 
-# Color classification (LAB a/b of the camera frame)
-MIN_CHROMA = 8
-YELLOW_HUE_MAX = 115.0
-# Include only pixels that are not red: A <= 15 excludes the red LEDs
+# Only pixels with LAB A <= 15 are counted, excluding the red LEDs.
 NON_RED_THRESHOLD = (0, 100, -128, 15, -128, 127)
 
 # --- LCD (SPI4: SCK=PE12, MOSI=PE14, DC=PE13, CS=PE11, RST=PE15) ---
@@ -59,8 +63,13 @@ sensor.set_framesize(sensor.QQVGA)   # 160x120
 sensor.set_hmirror(True)
 sensor.set_vflip(True)
 sensor.skip_frames(time=2000)
-# freeze auto white balance so the colour hue stays stable
+# Freeze auto white balance so the camera does not chase the red LEDs.
 sensor.set_auto_whitebal(False)
+# Freeze exposure and gain so covering the lens really darkens the image.
+exposure_us = sensor.get_exposure_us()
+gain_db = sensor.get_gain_db()
+sensor.set_auto_exposure(False, exposure_us=exposure_us)
+sensor.set_auto_gain(False, gain_db=gain_db)
 
 # --- light outputs (Timer 2 hardware PWM) ---
 pwm_timer = pyb.Timer(2, freq=1000)
@@ -96,58 +105,62 @@ def update_lights(ms, m):
         set_lights(d, d, d, d)
 
 
-def classify(a, b):
-    chroma = math.sqrt(a * a + b * b)
-    if chroma < MIN_CHROMA:
-        return -1
-    hue = math.atan2(b, a) * 180.0 / math.pi
-    if 70.0 <= hue < YELLOW_HUE_MAX:
-        return 1
-    if YELLOW_HUE_MAX <= hue <= 180.0:
-        return 2
-    return -1
-
-
+# Red LEDs on, initial state RED, before measuring the baseline.
 mode_start = pyb.millis()
-pending = -1
-pending_count = 0
-no_color_count = 0
+update_lights(0, mode)
+
+# Measure baseline brightness of the uncovered scene (red pixels excluded).
+l_sum = 0.0
+for i in range(10):
+    img = sensor.snapshot()
+    crop = img.copy([0, 20, 160, 80])
+    st = crop.get_statistics(thresholds=[NON_RED_THRESHOLD])
+    l_sum += st.l_mean()
+base_l = l_sum / 10.0
+
+# Hysteresis thresholds relative to the uncovered scene.
+cover_at = base_l * 0.35
+uncover_at = base_l * 0.65
+if cover_at < 2.0:
+    cover_at = 2.0
+if uncover_at < 4.0:
+    uncover_at = 4.0
+
+covered = False
+cover_count = 0
+uncover_count = 0
 frame = 0
-print('app started: automatic camera traffic light')
+print('app started: camera occlusion traffic light')
+print('baseline=%d cover_at=%d uncover_at=%d' %
+      (int(base_l), int(cover_at), int(uncover_at)))
 
 while True:
     img = sensor.snapshot()
-    # centre 160x80 used for both the color decision and the LCD preview
     crop = img.copy([0, 20, 160, 80])
     st = crop.get_statistics(thresholds=[NON_RED_THRESHOLD])
-    a = st.a_mean()
-    b = st.b_mean()
-    chroma = math.sqrt(a * a + b * b)
-    hue = math.atan2(b, a) * 180.0 / math.pi if chroma > 0 else 0.0
-    detected = classify(a, b)
+    l = st.l_mean()
 
-    if detected < 0:
-        pending = -1
-        pending_count = 0
-        no_color_count += 1
-        if no_color_count >= 3 and mode != 0:
-            mode = 0
-            mode_start = pyb.millis()
-            if DEBUG_COLOR:
-                print('state 1 RED (no yellow/green)')
-    else:
-        no_color_count = 0
-        if detected == pending:
-            pending_count += 1
+    if not covered:
+        if l < cover_at:
+            cover_count += 1
         else:
-            pending = detected
-            pending_count = 1
-        if pending_count >= 3 and pending != mode:
-            mode = pending
+            cover_count = 0
+        if cover_count >= 2:
+            covered = True
+            cover_count = 0
+            mode = (mode + 1) % 3
             mode_start = pyb.millis()
-            if DEBUG_COLOR:
-                print('state', mode + 1, MODE_NAMES[mode],
-                      'a', int(a), 'b', int(b), 'hue', int(hue))
+            if DEBUG_OCC:
+                print('occ -> state', mode + 1, MODE_NAMES[mode],
+                      'l', int(l))
+    else:
+        if l > uncover_at:
+            uncover_count += 1
+        else:
+            uncover_count = 0
+        if uncover_count >= 2:
+            covered = False
+            uncover_count = 0
 
     update_lights(pyb.millis() - mode_start, mode)
 
@@ -157,6 +170,6 @@ while True:
     tft.image(0, 0, 159, 79, crop)
 
     frame += 1
-    if DEBUG_COLOR and frame % 30 == 0:
-        print('a=%d b=%d hue=%d chroma=%d mode=%d' %
-              (int(a), int(b), int(hue), int(chroma), mode))
+    if DEBUG_OCC and frame % 30 == 0:
+        print('l=%d base=%d state=%d covered=%d' %
+              (int(l), int(base_l), mode, 1 if covered else 0))
