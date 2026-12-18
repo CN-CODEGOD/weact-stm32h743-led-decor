@@ -3,11 +3,11 @@
 
 # WeAct Studio STM32H743: automatic traffic-light states by camera color
 #
-# The camera looks at the centre of the image. An object placed in front of
-# the lens (red / yellow / green) selects the state:
-#   RED    -> all lights steady on
-#   YELLOW -> all lights fast flash (200 ms on / 200 ms off)
-#   GREEN  -> all lights slow breathing (2 s period)
+# Red pixels are filtered out because the red LEDs themselves interfere with
+# the camera colour reading. Only yellow / green occluders are used:
+#   RED    -> fallback when no yellow/green is detected (all steady on)
+#   YELLOW -> yellow occluder (all fast flash, 200 ms on / 200 ms off)
+#   GREEN  -> green occluder (all slow breathing, 2 s period)
 #
 # Outputs (Timer 2 hardware PWM):
 #   LED1   = A1 (PA1), Timer 2 CH2
@@ -33,9 +33,9 @@ DEBUG_COLOR = False
 
 # Color classification (LAB a/b of the camera frame)
 MIN_CHROMA = 8
-RED_HUE_MIN = -45.0
-RED_HUE_MAX = 70.0
 YELLOW_HUE_MAX = 115.0
+# Include only pixels that are not red: A <= 15 excludes the red LEDs
+NON_RED_THRESHOLD = (0, 100, -128, 15, -128, 127)
 
 # --- LCD (SPI4: SCK=PE12, MOSI=PE14, DC=PE13, CS=PE11, RST=PE15) ---
 spi = SPI(-1, baudrate=20000000, polarity=0, phase=0,
@@ -101,9 +101,7 @@ def classify(a, b):
     if chroma < MIN_CHROMA:
         return -1
     hue = math.atan2(b, a) * 180.0 / math.pi
-    if RED_HUE_MIN <= hue < RED_HUE_MAX:
-        return 0
-    if RED_HUE_MAX <= hue < YELLOW_HUE_MAX:
+    if 70.0 <= hue < YELLOW_HUE_MAX:
         return 1
     if YELLOW_HUE_MAX <= hue <= 180.0:
         return 2
@@ -113,6 +111,7 @@ def classify(a, b):
 mode_start = pyb.millis()
 pending = -1
 pending_count = 0
+no_color_count = 0
 frame = 0
 print('app started: automatic camera traffic light')
 
@@ -120,7 +119,7 @@ while True:
     img = sensor.snapshot()
     # centre 160x80 used for both the color decision and the LCD preview
     crop = img.copy([0, 20, 160, 80])
-    st = crop.get_statistics()
+    st = crop.get_statistics(thresholds=[NON_RED_THRESHOLD])
     a = st.a_mean()
     b = st.b_mean()
     chroma = math.sqrt(a * a + b * b)
@@ -130,7 +129,14 @@ while True:
     if detected < 0:
         pending = -1
         pending_count = 0
+        no_color_count += 1
+        if no_color_count >= 3 and mode != 0:
+            mode = 0
+            mode_start = pyb.millis()
+            if DEBUG_COLOR:
+                print('state 1 RED (no yellow/green)')
     else:
+        no_color_count = 0
         if detected == pending:
             pending_count += 1
         else:

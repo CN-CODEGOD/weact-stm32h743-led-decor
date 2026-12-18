@@ -1,16 +1,16 @@
-# WeAct STM32H743 Camera-Color Traffic Light
+# WeAct STM32H743 Camera-Color Traffic Light (red filtered)
 
-> **English summary:** Firmware for a WeAct Studio STM32H743 (MiniSTM32H7xx) OpenMV board. Three independent red LEDs and one red series LED string are driven by Timer 2 hardware PWM. The camera looks at a red / yellow / green object placed in front of the lens and automatically selects one of three states: RED (steady), YELLOW (fast flash), GREEN (slow breathing). No button is used. The LCD shows the OV7725 camera preview and the current state. GPL-3.0.
+> **English summary:** Firmware for a WeAct Studio STM32H743 (MiniSTM32H7xx) OpenMV board. Three independent red LEDs and one red series LED string are driven by Timer 2 hardware PWM. Because the red LEDs themselves interfere with the camera, red pixels are filtered out. Only yellow / green occluders select YELLOW (fast flash) / GREEN (slow breathing); RED (steady) is the fallback when no yellow/green is detected. No button is used. The LCD shows the OV7725 camera preview and the current state. GPL-3.0.
 
-这是一个运行在 **WeAct Studio STM32H743 OpenMV 开发板** 上的自动灯饰项目。三颗独立红色 LED 加一条串联红色 LED 灯串，全部是红光；摄像头根据遮挡物的颜色自动切换红/黄/绿三种状态。
+这是一个运行在 **WeAct Studio STM32H743 OpenMV 开发板** 上的自动灯饰项目。三颗独立红色 LED 加一条串联红色 LED 灯串，全部是红光；摄像头会**过滤红色像素**，只用黄色/绿色遮挡物来判断，红色 LED 自身的红光不会干扰判断。
 
 ## 状态
 
-| 摄像头看到 | 状态 | 灯效 |
+| 判定条件 | 状态 | 灯效 |
 |---|---|---|
-| 红色 | RED | 四路灯全部常亮 |
-| 黄色 | YELLOW | 四路灯全部快闪（亮 200 ms / 灭 200 ms） |
-| 绿色 | GREEN | 四路灯全部慢呼吸（2 秒周期） |
+| 没有有效黄/绿（红色像素被过滤） | RED | 四路灯全部常亮 |
+| 黄色遮挡物 | YELLOW | 四路灯全部快闪（亮 200 ms / 灭 200 ms） |
+| 绿色遮挡物 | GREEN | 四路灯全部慢呼吸（2 秒周期） |
 
 - 全自动，K1 不使用
 - 屏幕左上角显示当前状态（`M1 RED` / `M2 YELLOW` / `M3 GREEN`）
@@ -19,21 +19,21 @@
 
 ## 摄像头颜色判断
 
-程序读取画面中间的 160×80 区域，用 LAB `a/b` 均值计算色相 `hue` 和色度 `chroma`：
+程序读取画面中间的 160×80 区域：
 
-- `chroma > 8` 才算有效颜色
-- 红色：`hue` -45° ~ 70°
-- 黄色：`hue` 70° ~ 115°
-- 绿色：`hue` 115° ~ 180°
-- 连续 3 帧识别为同一颜色才切换，避免过渡时乱跳
-- 关闭自动白平衡，避免摄像头把颜色自动纠正掉
-- 没有有效颜色时保持上一次状态
+1. 先用 LAB 阈值 `(0, 100, -128, 15, -128, 127)` 过滤红色像素（`A > 15` 的红色区域不参与统计）
+2. 对剩余像素计算 LAB `a/b` 均值，得到色相 `hue` 和色度 `chroma`
+3. `chroma > 8` 才算有效颜色
+4. 黄色：`hue` 70° ~ 115°
+5. 绿色：`hue` 115° ~ 180°
+6. 连续 3 帧识别为同一颜色才切换；连续 3 帧没有有效黄/绿时默认 RED
+7. 关闭自动白平衡，避免摄像头把颜色自动纠正掉
 
-实测遮挡物数据（供参考）：
+实测遮挡物数据（过滤红色后）：
 
-- 红色：`a≈45~73, b≈31~61, hue≈34~41`
 - 黄色：`a≈-2~-7, b≈8~20, hue≈90~109`
 - 绿色：`a≈-19~-22, b≈13~19, hue≈135~143`
+- 红色遮挡物和红色 LED 会被过滤，不作为判断依据
 
 ## 硬件
 
@@ -113,7 +113,7 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 1. 确认板子运行 WeAct 的 OpenMV 固件（版本见上）。
 2. 把 `src/main.py` 和 `src/st7735.py` 复制到开发板 U 盘根目录。
 3. 复位或重新上电。
-4. 用红色、黄色、绿色遮挡物分别盖住摄像头，灯效应自动切换。
+4. 用黄色、绿色遮挡物分别盖住摄像头，灯效应在 YELLOW / GREEN 之间切换；移开后默认回到 RED。
 
 也可以用 OpenMV IDE 打开 `src/main.py` 运行，但屏幕驱动和引脚是按 WeAct 板子的固件环境写的，不是通用 OpenMV 官方库。
 
@@ -122,7 +122,7 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 ```text
 .
 ├── src/
-│   ├── main.py        # 摄像头颜色自动切换 RED / YELLOW / GREEN
+│   ├── main.py        # 过滤红色，黄/绿判断，默认红灯
 │   └── st7735.py      # WeAct/OpenMV ST7735 驱动（GPL-3.0，见 THIRD_PARTY.md）
 ├── docs/
 │   ├── hardware.md    # 板卡信息、引脚、电源
@@ -135,7 +135,8 @@ A5 只输出 3.3 V 控制信号，**不能直接接灯串**。推荐用低边开
 
 ## 已知限制
 
-- 颜色判断使用画面平均值，遮挡物需要尽量盖住镜头并占满画面；颜色太浅或环境光太强时可能判不准。
+- 颜色判断使用过滤红色后的画面平均值，遮挡物需要尽量盖住镜头并占满画面；颜色太浅或环境光太强时可能判不准。
+- 红色遮挡物不会触发任何状态，红灯是“没有黄/绿”时的默认状态。
 - 灯效由摄像头预览主循环更新，刷新率受摄像头/TFT 刷新速度影响；呼吸/快闪的时序不是严格的定时器中断更新。
 - 串联 LED 的控制逻辑已经写好，但在当前测试中尚未接到板子；需要先完成三极管/MOSFET 驱动和供电。
 - 风扇未包含在当前版本中。
